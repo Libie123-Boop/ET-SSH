@@ -1,0 +1,7 @@
+*.pyc
+__pycache__/
+_tools/
+_testdata/
+module/bin/
+module/SHA256SUMS
+dist/

@@ -1,0 +1,6 @@
+id=etssh
+name=ET-SSH
+version=v1.0.0
+versionCode=1
+author=离别 & 阿岚
+description=EasyTier 无 TUN 组网 + Dropbear root 终端。仅密钥登录，SSH 只监听本机回环，WebUI 配置。

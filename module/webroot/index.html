@@ -1,0 +1,697 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<title>ET-SSH 控制台</title>
+<style>
+:root {
+  color-scheme: dark;
+  --bg: #0b1117;
+  --panel: #111b24;
+  --panel-2: #0d161e;
+  --line: #22313e;
+  --txt: #e8f0f7;
+  --mut: #8da2b5;
+  --dim: #63788b;
+  --acc: #49d3b4;
+  --acc-2: #64b5ff;
+  --ok: #4ade9f;
+  --warn: #f5b85a;
+  --bad: #ff7b72;
+  --radius: 16px;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { margin: 0; padding: 0; }
+body {
+  min-height: 100vh;
+  background:
+    radial-gradient(1100px 560px at 88% -8%, rgba(73, 211, 180, .16), transparent 62%),
+    radial-gradient(900px 520px at -12% 8%, rgba(100, 181, 255, .13), transparent 58%),
+    var(--bg);
+  color: var(--txt);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+  font-size: 15px;
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+}
+.wrap {
+  max-width: 780px;
+  margin: 0 auto;
+  padding: 22px 16px calc(30px + env(safe-area-inset-bottom));
+}
+.progress {
+  position: fixed;
+  top: 0; left: 0; right: 0;
+  height: 2px;
+  z-index: 50;
+  background: linear-gradient(90deg, transparent, var(--acc), var(--acc-2), transparent);
+  background-size: 200% 100%;
+  animation: slide 1.1s linear infinite;
+}
+@keyframes slide { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+.hero {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+.brand { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.logo {
+  width: 44px; height: 44px;
+  flex: 0 0 44px;
+  border-radius: 13px;
+  display: grid; place-items: center;
+  background: linear-gradient(135deg, rgba(73, 211, 180, .95), rgba(100, 181, 255, .9));
+  color: #06231f;
+  font-weight: 800;
+  font-size: 15px;
+  letter-spacing: .04em;
+  box-shadow: 0 6px 24px rgba(73, 211, 180, .18);
+}
+.eyebrow {
+  margin: 0 0 1px;
+  color: var(--mut);
+  font-size: 11px;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+}
+h1 { margin: 0; font-size: 21px; line-height: 1.25; letter-spacing: -.01em; }
+.banner {
+  border: 1px solid rgba(245, 184, 90, .35);
+  background: rgba(245, 184, 90, .08);
+  color: #ffdca8;
+  padding: 10px 12px;
+  border-radius: 12px;
+  margin-bottom: 12px;
+  font-size: 13px;
+}
+.toast {
+  position: fixed;
+  top: 12px;
+  left: 50%;
+  z-index: 60;
+  max-width: calc(100% - 28px);
+  padding: 10px 15px;
+  border-radius: 12px;
+  background: rgba(10, 26, 32, .96);
+  border: 1px solid rgba(73, 211, 180, .45);
+  color: #d3fff4;
+  font-size: 13px;
+  box-shadow: 0 12px 36px rgba(0, 0, 0, .38);
+  opacity: 0;
+  pointer-events: none;
+  transform: translateX(-50%) translateY(-10px);
+  transition: opacity .16s ease, transform .16s ease;
+}
+.toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+.toast.error { border-color: rgba(255, 123, 114, .5); color: #ffd9d5; background: rgba(39, 18, 19, .96); }
+.status-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.stat {
+  min-width: 0;
+  padding: 12px 14px;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: linear-gradient(180deg, rgba(255, 255, 255, .035), rgba(255, 255, 255, .012));
+}
+.stat.endpoint { grid-column: 1 / -1; }
+.stat-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.stat-title { color: var(--mut); font-size: 12px; font-weight: 600; letter-spacing: .03em; }
+.pill {
+  display: inline-block;
+  white-space: nowrap;
+  padding: 1px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: #0b141b;
+  color: var(--mut);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.6;
+}
+.pill.ok { color: #05251c; background: var(--ok); border-color: transparent; }
+.pill.bad { color: #ffd9d5; background: rgba(255, 123, 114, .13); border-color: rgba(255, 123, 114, .35); }
+.pill.warn { color: #ffe4b8; background: rgba(245, 184, 90, .12); border-color: rgba(245, 184, 90, .35); }
+.stat-value { margin: 6px 0 1px; font-size: 17px; font-weight: 700; line-height: 1.35; overflow-wrap: anywhere; }
+.stat-sub { color: var(--dim); font-size: 11.5px; line-height: 1.45; overflow-wrap: anywhere; }
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; }
+.card {
+  margin-top: 12px;
+  padding: 15px;
+  border-radius: var(--radius);
+  border: 1px solid var(--line);
+  background: linear-gradient(180deg, rgba(19, 31, 42, .96), rgba(14, 24, 33, .96));
+  box-shadow: 0 12px 36px rgba(0, 0, 0, .16);
+}
+h2 { margin: 0; font-size: 15px; font-weight: 700; letter-spacing: .01em; }
+.card p { margin: 5px 0 11px; color: var(--mut); font-size: 12.5px; line-height: 1.6; }
+code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  font-size: .94em;
+  color: #bfe9ff;
+  background: rgba(100, 181, 255, .09);
+  border-radius: 4px;
+  padding: 1px 4px;
+}
+.editor {
+  display: block;
+  width: 100%;
+  min-height: 150px;
+  padding: 12px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: #091118;
+  color: #d6e4ef;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  font-size: 12.5px;
+  line-height: 1.55;
+  resize: vertical;
+  tab-size: 2;
+  outline: none;
+}
+.editor:focus, .input:focus { border-color: rgba(73, 211, 180, .65); box-shadow: 0 0 0 3px rgba(73, 211, 180, .1); }
+.row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.between { justify-content: space-between; }
+.row + .row { margin-top: 10px; }
+.hint { color: var(--dim); font-size: 11.5px; line-height: 1.5; }
+.btn {
+  appearance: none;
+  border: 1px solid var(--line);
+  background: #15212c;
+  color: var(--txt);
+  min-height: 40px;
+  padding: 8px 14px;
+  border-radius: 10px;
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background .14s ease, border-color .14s ease, transform .08s ease, opacity .14s ease;
+}
+.btn:hover { background: #1a2a37; border-color: #304555; }
+.btn:active { transform: scale(.98); }
+.btn:disabled { opacity: .45; cursor: default; }
+.btn.primary { background: linear-gradient(135deg, #4ad7b6, #3bb8d6); color: #04201d; border-color: transparent; }
+.btn.primary:hover { filter: brightness(1.06); }
+.btn.danger { color: #ffb3ad; border-color: rgba(255, 123, 114, .35); background: rgba(255, 123, 114, .07); }
+.btn.danger:hover { background: rgba(255, 123, 114, .13); border-color: rgba(255, 123, 114, .5); }
+.btn.small { min-height: 34px; padding: 5px 11px; font-size: 12.5px; border-radius: 9px; }
+.input {
+  height: 40px;
+  width: 128px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #091118;
+  color: var(--txt);
+  padding: 0 12px;
+  font-size: 15px;
+  outline: none;
+  appearance: textfield;
+  -moz-appearance: textfield;
+}
+.input::-webkit-outer-spin-button, .input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+.logs {
+  margin: 10px 0 0;
+  padding: 12px;
+  max-height: 330px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #070d12;
+  color: #c7d6e2;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  font-size: 11.5px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+footer {
+  margin-top: 20px;
+  text-align: center;
+  color: var(--dim);
+  font-size: 11.5px;
+  line-height: 1.7;
+}
+@media (min-width: 660px) {
+  .status-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .stat.endpoint { grid-column: auto; }
+  .wrap { padding-top: 28px; }
+  .card { padding: 17px; }
+}
+@media (max-width: 420px) {
+  .card .row.between { align-items: flex-start; }
+  .card .row.between > .btn { width: 100%; }
+  .card .row.between { gap: 8px; }
+}
+</style>
+</head>
+<body>
+<div id="progress" class="progress" hidden></div>
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+<main class="wrap">
+  <header class="hero">
+    <div class="brand">
+      <div class="logo" aria-hidden="true">ET</div>
+      <div>
+        <p class="eyebrow">EasyTier × Dropbear</p>
+        <h1>ET-SSH 控制台</h1>
+      </div>
+    </div>
+    <button type="button" id="refreshBtn" class="btn small">刷新</button>
+  </header>
+
+  <div id="bridgeWarn" class="banner" hidden>
+    没有检测到 WebUI 执行桥。请从 KernelSU / APatch，或带 WebUI 支持的管理器（如 WebUI X）打开本页；普通 Magisk 可在终端运行 action.sh 或 etsshctl。
+  </div>
+
+  <section class="status-grid" aria-label="服务状态">
+    <article class="stat">
+      <div class="stat-head">
+        <span class="stat-title">EasyTier</span>
+        <span id="etBadge" class="pill">读取中</span>
+      </div>
+      <div id="etValue" class="stat-value">—</div>
+      <div id="etDetail" class="stat-sub">正在读取状态…</div>
+    </article>
+    <article class="stat">
+      <div class="stat-head">
+        <span class="stat-title">Dropbear SSH</span>
+        <span id="sshBadge" class="pill">读取中</span>
+      </div>
+      <div id="sshValue" class="stat-value">—</div>
+      <div id="sshDetail" class="stat-sub">仅密钥登录 · root</div>
+    </article>
+    <article class="stat endpoint">
+      <div class="stat-head">
+        <span class="stat-title">SSH 端点</span>
+        <span id="sshPortBadge" class="pill">—</span>
+      </div>
+      <div id="sshAddr" class="stat-value mono">—</div>
+      <div id="sshHint" class="stat-sub">Dropbear 只监听 127.0.0.1，由 EasyTier 转发</div>
+    </article>
+  </section>
+
+  <section class="card">
+    <h2>EasyTier 配置</h2>
+    <p>无 TUN 模式。必须填 <code>network_name</code>、<code>network_secret</code>（至少 8 位）、顶层 <code>ipv4</code>、至少一个真实的 <code>[[peer]] uri</code>，以及 <code>[flags] no_tun = true</code>。手机和电脑要在同一网络里，手机用你给它留的虚拟 IP。</p>
+    <label for="tomlInput" class="hint" style="display:block;margin-bottom:6px;">EasyTier TOML（保存后立刻校验并重启 EasyTier）</label>
+    <textarea id="tomlInput" class="editor" rows="17" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" aria-label="EasyTier TOML 配置" placeholder="正在读取配置…"></textarea>
+    <div class="row between" style="margin-top:10px;">
+      <span id="tomlHint" class="hint">—</span>
+      <button type="button" id="saveTomlBtn" class="btn primary">保存并重启 EasyTier</button>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>SSH 公钥</h2>
+    <p>一行一个 OpenSSH 公钥。支持 <code>ssh-ed25519</code>、<code>ssh-rsa</code> 和 <code>ecdsa-sha2-*</code>；注释会被省略。这里没有密码入口，保存后旧连接会断开；清空列表会停止 SSH。</p>
+    <label for="keysInput" class="hint" style="display:block;margin-bottom:6px;">authorized_keys（保存在 /data/adb/etssh/.ssh/authorized_keys）</label>
+    <textarea id="keysInput" class="editor" rows="6" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" aria-label="SSH 公钥列表" placeholder="ssh-ed25519 AAAA... 我的电脑"></textarea>
+    <div class="row between" style="margin-top:10px;">
+      <span id="keysHint" class="hint">—</span>
+      <button type="button" id="saveKeysBtn" class="btn primary">保存公钥并重启 SSH</button>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>SSH 端口</h2>
+    <p>只改 Dropbear 在本机回环上的端口，不直接对外开端口。电脑连接：<code>ssh -p 端口 root@手机虚拟IP</code>；EasyTier 会把虚拟 IP 的同一端口送进 127.0.0.1。默认 22。</p>
+    <div class="row">
+      <label for="portInput" class="hint">端口（1–65535）</label>
+      <input id="portInput" class="input mono" type="number" inputmode="numeric" min="1" max="65535" step="1" value="22" aria-label="SSH 端口">
+      <button type="button" id="savePortBtn" class="btn">应用端口</button>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="row between">
+      <h2>服务控制</h2>
+      <div class="row">
+        <button type="button" id="restartBtn" class="btn">重启全部</button>
+        <button type="button" id="stopBtn" class="btn danger">停止</button>
+      </div>
+    </div>
+    <p style="margin-bottom:0;">「停止」只停到下次开机；模块不会因此被禁用。保存配置会重启对应服务。启动前请确认手机已加入 EasyTier 网络。</p>
+  </section>
+
+  <section class="card">
+    <div class="row between">
+      <h2>运行日志</h2>
+      <button type="button" id="logsBtn" class="btn small">读取最近日志</button>
+    </div>
+    <pre id="logOutput" class="logs" hidden></pre>
+  </section>
+
+  <footer>
+    ET-SSH v1.0.0 · EasyTier 2.6.4 · Dropbear 2026.95（musl static arm64）<br>
+    仅密钥登录 · SSH 只监听 127.0.0.1 · 所有配置存放在 /data/adb/etssh
+  </footer>
+</main>
+<script>
+(function () {
+  'use strict';
+
+  var CTL = 'sh /data/adb/modules/etssh/scripts/etsshctl';
+  var TIMEOUT_MS = 30000;
+  var busyCount = 0;
+  var toastTimer = 0;
+  var logsOpen = false;
+  var dirtyToml = false;
+  var dirtyKeys = false;
+  var lastKeysCount = 0;
+
+  function el(id) { return document.getElementById(id); }
+
+  function errText(e) {
+    if (e && typeof e.message === 'string' && e.message) return e.message;
+    return String(e || '未知错误');
+  }
+
+  function hasBridge() {
+    return !!(window.ksu && typeof window.ksu.exec === 'function');
+  }
+
+  function execRoot(command) {
+    return new Promise(function (resolve, reject) {
+      if (!hasBridge()) {
+        reject(new Error('没有检测到 WebUI 执行桥，请从 KernelSU / APatch 或 WebUI X 打开。'));
+        return;
+      }
+      var done = false;
+      var timer = setTimeout(function () {
+        if (done) return;
+        done = true;
+        reject(new Error('执行超时，请点「刷新」确认服务状态。'));
+      }, TIMEOUT_MS);
+      function finish(errno, stdout, stderr) {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        var out = stdout == null ? '' : String(stdout);
+        var err = stderr == null ? '' : String(stderr);
+        if (Number(errno) === 0) {
+          resolve(out);
+        } else {
+          reject(new Error((err || out || '命令执行失败').trim()));
+        }
+      }
+      try {
+        var ret = window.ksu.exec(command, '{}', finish);
+        if (ret && typeof ret.then === 'function') {
+          ret.then(function (r) {
+            if (r && typeof r === 'object' && ('errno' in r || 'stdout' in r || 'stderr' in r)) {
+              finish(r.errno == null ? 0 : r.errno, r.stdout, r.stderr);
+            } else {
+              finish(0, typeof r === 'string' ? r : '', '');
+            }
+          }).catch(function (e) {
+            if (done) return;
+            done = true;
+            clearTimeout(timer);
+            reject(e instanceof Error ? e : new Error(String(e)));
+          });
+        }
+      } catch (e) {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        reject(e instanceof Error ? e : new Error(String(e)));
+      }
+    });
+  }
+
+  function utf8ToB64(text) {
+    var bytes = new TextEncoder().encode(text);
+    var bin = '';
+    var chunk = 0x8000;
+    for (var i = 0; i < bytes.length; i += chunk) {
+      bin += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+    }
+    return btoa(bin);
+  }
+
+  function b64ToUtf8(b64) {
+    var clean = String(b64 || '').replace(/\s+/g, '');
+    if (!clean) return '';
+    var bin = atob(clean);
+    var bytes = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return new TextDecoder('utf-8').decode(bytes);
+  }
+
+  function toast(message, isError) {
+    var node = el('toast');
+    node.textContent = message;
+    node.classList.toggle('error', !!isError);
+    node.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { node.classList.remove('show'); }, isError ? 5600 : 3200);
+  }
+
+  function setBusy(delta) {
+    busyCount = Math.max(0, busyCount + delta);
+    var busy = busyCount > 0;
+    document.body.classList.toggle('busy', busy);
+    el('progress').hidden = !busy;
+    var buttons = document.querySelectorAll('button');
+    for (var i = 0; i < buttons.length; i++) buttons[i].disabled = busy;
+    var fields = ['tomlInput', 'keysInput', 'portInput'];
+    for (var j = 0; j < fields.length; j++) el(fields[j]).disabled = busy;
+  }
+
+  function setPill(node, kind, text) {
+    node.className = 'pill' + (kind ? ' ' + kind : '');
+    node.textContent = text;
+  }
+
+  function updateDirtyHints() {
+    var t = el('tomlInput').value;
+    el('tomlHint').textContent = dirtyToml
+      ? '有未保存的修改 · ' + t.length + ' 字符'
+      : '已读取 · ' + t.length + ' 字符 · 保存会重启 EasyTier';
+    el('keysHint').textContent = dirtyKeys
+      ? '有未保存的修改 · 保存后会重启 SSH'
+      : (lastKeysCount > 0 ? '当前生效 ' + lastKeysCount + ' 把公钥' : '还没有生效的公钥，SSH 不会启动');
+  }
+
+  function renderStatus(s) {
+    var etBadge = el('etBadge');
+    var sshBadge = el('sshBadge');
+    var ip = s.virtual_ip || '';
+    var port = Number(s.ssh_port) || 22;
+
+    if (s.et_running) {
+      setPill(etBadge, 'ok', '运行中');
+      el('etValue').textContent = '在线';
+      el('etDetail').textContent = s.et_configured
+        ? '虚拟 IP ' + (ip || '—') + ' · PID ' + s.et_pid
+        : '进程在跑，但磁盘配置未通过检查';
+    } else if (s.et_configured) {
+      setPill(etBadge, 'bad', '未运行');
+      el('etValue').textContent = '已停止';
+      el('etDetail').textContent = '虚拟 IP ' + (ip || '—') + ' · 配置有效，等待启动';
+    } else {
+      setPill(etBadge, 'warn', '待配置');
+      el('etValue').textContent = '未启动';
+      el('etDetail').textContent = '先填写并保存 EasyTier 配置';
+    }
+
+    if (s.ssh_running) {
+      setPill(sshBadge, 'ok', '运行中');
+      el('sshValue').textContent = '已开启';
+      el('sshDetail').textContent = '公钥 ' + s.ssh_keys + ' 把 · PID ' + s.ssh_pid + ' · 无密码入口';
+    } else if (Number(s.ssh_keys) === 0) {
+      setPill(sshBadge, 'warn', '缺公钥');
+      el('sshValue').textContent = '未启动';
+      el('sshDetail').textContent = '先在下面加入至少一把 SSH 公钥';
+    } else {
+      setPill(sshBadge, 'bad', '未运行');
+      el('sshValue').textContent = '已停止';
+      el('sshDetail').textContent = '公钥 ' + s.ssh_keys + ' 把 · 等待启动或查看日志';
+    }
+
+    el('sshAddr').textContent = 'root@' + (ip || '<虚拟IP>') + ' -p ' + port;
+    el('sshHint').textContent = 'Dropbear 只监听 127.0.0.1:' + port + '，由 EasyTier 把虚拟 IP 的同一端口转进来';
+    setPill(el('sshPortBadge'), '', '端口 ' + port);
+    lastKeysCount = Number(s.ssh_keys) || 0;
+    el('portInput').value = port;
+    updateDirtyHints();
+  }
+
+  async function loadAll(showError) {
+    setBusy(1);
+    try {
+      var raw = await execRoot(CTL + ' status-json');
+      var s = JSON.parse(String(raw || '').trim());
+      renderStatus(s);
+      var loadToml = !dirtyToml;
+      var loadKeys = !dirtyKeys;
+      var pair = await Promise.all([
+        loadToml ? execRoot(CTL + ' get-toml') : Promise.resolve(null),
+        loadKeys ? execRoot(CTL + ' get-keys') : Promise.resolve(null)
+      ]);
+      if (loadToml && !dirtyToml) {
+        el('tomlInput').value = b64ToUtf8(pair[0]);
+        dirtyToml = false;
+      }
+      if (loadKeys && !dirtyKeys) {
+        el('keysInput').value = b64ToUtf8(pair[1]);
+        dirtyKeys = false;
+      }
+      updateDirtyHints();
+    } catch (e) {
+      if (showError !== false) toast(errText(e), true);
+    } finally {
+      setBusy(-1);
+    }
+  }
+
+  async function applyAction(command, okMessage, reloadOnError) {
+    setBusy(1);
+    var ok = false;
+    var failure = '';
+    try {
+      await execRoot(command);
+      ok = true;
+    } catch (e) {
+      failure = errText(e);
+    } finally {
+      setBusy(-1);
+    }
+    if (ok) {
+      toast(okMessage, false);
+      await loadAll(false);
+    } else {
+      toast(failure, true);
+      if (reloadOnError) await loadAll(false);
+    }
+    return ok;
+  }
+
+  function bindEvents() {
+    el('refreshBtn').addEventListener('click', function () {
+      if (busyCount > 0) return;
+      loadAll(true);
+    });
+
+    el('tomlInput').addEventListener('input', function () {
+      dirtyToml = true;
+      updateDirtyHints();
+    });
+    el('keysInput').addEventListener('input', function () {
+      dirtyKeys = true;
+      updateDirtyHints();
+    });
+
+    el('saveTomlBtn').addEventListener('click', function () {
+      if (busyCount > 0) return;
+      var payload = utf8ToB64(el('tomlInput').value);
+      dirtyToml = false;
+      updateDirtyHints();
+      applyAction(CTL + " save-toml '" + payload + "'", 'EasyTier 配置已保存并应用', false).then(function (ok) {
+        if (!ok) { dirtyToml = true; updateDirtyHints(); }
+      });
+    });
+
+    el('saveKeysBtn').addEventListener('click', function () {
+      if (busyCount > 0) return;
+      var rawKeys = el('keysInput').value;
+      var empty = rawKeys.trim() === '';
+      var payload = utf8ToB64(rawKeys);
+      dirtyKeys = false;
+      updateDirtyHints();
+      applyAction(
+        CTL + " save-keys '" + payload + "'",
+        empty ? '公钥已清空，SSH 已停止' : '公钥已保存并应用',
+        false
+      ).then(function (ok) {
+        if (!ok) { dirtyKeys = true; updateDirtyHints(); }
+      });
+    });
+
+    el('savePortBtn').addEventListener('click', function () {
+      if (busyCount > 0) return;
+      var raw = el('portInput').value.trim();
+      if (!/^[0-9]{1,5}$/.test(raw)) {
+        toast('端口必须是 1–65535 的整数', true);
+        return;
+      }
+      var port = Number(raw);
+      if (port < 1 || port > 65535) {
+        toast('端口必须是 1–65535 的整数', true);
+        return;
+      }
+      applyAction(CTL + ' save-port ' + port, 'SSH 端口已设为 ' + port + ' 并重启', true);
+    });
+
+    el('restartBtn').addEventListener('click', function () {
+      if (busyCount > 0) return;
+      applyAction(CTL + ' restart', 'ET-SSH 已重启', true);
+    });
+
+    el('stopBtn').addEventListener('click', function () {
+      if (busyCount > 0) return;
+      if (!window.confirm('停止 EasyTier 和 Dropbear？下次开机仍会自动启动。')) return;
+      applyAction(CTL + ' stop', 'ET-SSH 已停止', true);
+    });
+
+    el('logsBtn').addEventListener('click', async function () {
+      if (busyCount > 0) return;
+      var pre = el('logOutput');
+      if (logsOpen) {
+        logsOpen = false;
+        pre.hidden = true;
+        el('logsBtn').textContent = '读取最近日志';
+        return;
+      }
+      setBusy(1);
+      try {
+        var raw = await execRoot(CTL + ' get-logs');
+        var text = b64ToUtf8(raw).replace(/\s+$/, '');
+        pre.textContent = text || '暂无日志';
+        pre.hidden = false;
+        logsOpen = true;
+        el('logsBtn').textContent = '收起日志';
+      } catch (e) {
+        toast(errText(e), true);
+      } finally {
+        setBusy(-1);
+      }
+    });
+  }
+
+  function init() {
+    bindEvents();
+    if (!hasBridge()) {
+      el('bridgeWarn').hidden = false;
+      setPill(el('etBadge'), '', '不可用');
+      setPill(el('sshBadge'), '', '不可用');
+      el('etValue').textContent = '—';
+      el('sshValue').textContent = '—';
+      el('etDetail').textContent = '需要能执行 root 命令的 WebUI 宿主';
+      el('sshDetail').textContent = '在管理器里打开 WebUI';
+      el('tomlInput').placeholder = '从支持 WebUI 的管理器打开本页后，会在这里显示手机上的配置';
+      el('keysInput').placeholder = '从支持 WebUI 的管理器打开本页后，会在这里显示公钥';
+      return;
+    }
+    loadAll(true);
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', init);
+  } else {
+    init();
+  }
+})();
+</script>
+</body>
+</html>
