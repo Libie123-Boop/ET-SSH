@@ -76,7 +76,7 @@ jobs:
             --disable-utmp --disable-utmpx --disable-wtmp --disable-wtmpx \
             --disable-loginfunc --disable-pututline --disable-pututxline \
             --enable-static --disable-werror
-          make -j"$(nproc)" LDFLAGS='-s' prog mult
+          make -j"$(nproc)" LDFLAGS='-s' PROGRAMS='dropbear dropbearkey' all
           cp dropbear dropbearkey "$GITHUB_WORKSPACE/module/bin/"
 
       - name: Fetch EasyTier v2.6.4 arm64 binaries

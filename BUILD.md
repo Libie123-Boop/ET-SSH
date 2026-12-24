@@ -45,9 +45,8 @@ zig fetch --save-exact https://github.com/mkj/dropbear/archive/refs/tags/DROPBEA
   --disable-utmp --disable-utmpx --disable-wtmp --disable-wtmpx \
   --disable-loginfunc --disable-pututline --disable-pututxline \
   --enable-static --disable-werror
-PATH="$PWD/../_tools/busybox:../_tools:$PATH" make -j4 prog mult
-# 去掉符号并缩小体积（重新链接即可；不要用 zig objcopy --strip-all，它当前会产出空文件）
-PATH="$PWD/../_tools/busybox:../_tools:$PATH" make LDFLAGS='-s' prog mult
+# 只构建模块需要的两个服务端可执行文件
+PATH="$PWD/../_tools/busybox:../_tools:$PATH" make -j4 LDFLAGS='-s' PROGRAMS='dropbear dropbearkey' all
 cp dropbear dropbearkey ../module/bin/
 ```
 
