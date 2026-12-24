@@ -1,0 +1,128 @@
+name: Build ET-SSH module
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Read module version
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(sed -n 's/^version=//p' module/module.prop | head -n1 | tr -d '\r')"
+          test -n "$version"
+          echo "value=$version" >> "$GITHUB_OUTPUT"
+          echo "ET-SSH version: $version"
+
+      - name: Install build dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential curl unzip python3-pip
+          python3 -m pip install --user --break-system-packages ziglang
+          python3 -m ziglang version
+
+      - name: Prepare aarch64-linux-musl wrappers
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p _tools
+          cat > _tools/aarch64-linux-musl-cc <<'EOF'
+          #!/bin/sh
+          exec python3 -m ziglang cc -target aarch64-linux-musl "$@"
+          EOF
+          cat > _tools/aarch64-linux-musl-ar <<'EOF'
+          #!/bin/sh
+          exec python3 -m ziglang ar "$@"
+          EOF
+          cat > _tools/aarch64-linux-musl-ranlib <<'EOF'
+          #!/bin/sh
+          exec python3 -m ziglang ranlib "$@"
+          EOF
+          cat > _tools/aarch64-linux-musl-strip <<'EOF'
+          #!/bin/sh
+          exit 0
+          EOF
+          chmod +x _tools/aarch64-linux-musl-*
+
+      - name: Download and build Dropbear 2026.95
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL -o dropbear.tar.gz https://github.com/mkj/dropbear/archive/refs/tags/DROPBEAR_2026.95.tar.gz
+          mkdir -p build
+          tar -xzf dropbear.tar.gz -C build
+          export PATH="$PWD/_tools:$PATH"
+          mkdir -p "$GITHUB_WORKSPACE/module/bin"
+          cd build/dropbear-DROPBEAR_2026.95
+          ./configure --host=aarch64-linux-musl --build=x86_64-pc-linux-gnu \
+            CC=aarch64-linux-musl-cc AR=aarch64-linux-musl-ar \
+            RANLIB=aarch64-linux-musl-ranlib STRIP=true \
+            --prefix=/data/adb/etssh \
+            --disable-zlib --disable-pam --disable-shadow --disable-lastlog \
+            --disable-utmp --disable-utmpx --disable-wtmp --disable-wtmpx \
+            --disable-loginfunc --disable-pututline --disable-pututxline \
+            --enable-static --disable-werror
+          make -j"$(nproc)" LDFLAGS='-s' prog mult
+          cp dropbear dropbearkey "$GITHUB_WORKSPACE/module/bin/"
+
+      - name: Fetch EasyTier v2.6.4 arm64 binaries
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL -o easytier-magisk.zip https://github.com/EasyTier/EasyTier/releases/download/v2.6.4/Easytier-Magisk-v2.6.4.zip
+          rm -rf build/easytier
+          mkdir -p build/easytier
+          unzip -q easytier-magisk.zip easytier-core easytier-cli -d build/easytier
+          cp build/easytier/easytier-core build/easytier/easytier-cli module/bin/
+
+      - name: Verify binaries and build module zip
+        shell: bash
+        run: |
+          set -euo pipefail
+          file module/bin/dropbear module/bin/dropbearkey module/bin/easytier-core module/bin/easytier-cli
+          python3 build.py
+
+      - name: Upload module artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: et-ssh-${{ steps.version.outputs.value }}
+          path: |
+            dist/et-ssh-${{ steps.version.outputs.value }}.zip
+            dist/SHA256SUMS
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        if: github.ref_type == 'tag'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version="${{ steps.version.outputs.value }}"
+          tag="${{ github.ref_name }}"
+          if [ "$tag" != "$version" ]; then
+            echo "tag ($tag) != module.prop version ($version)" >&2
+            exit 1
+          fi
+          zip="dist/et-ssh-${version}.zip"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" "$zip" dist/SHA256SUMS --clobber
+          else
+            gh release create "$tag" "$zip" dist/SHA256SUMS \
+              --title "ET-SSH ${version}" \
+              --notes "ET-SSH ${version} 构建产物：由 GitHub Actions 从源码构建。仅离线校验，尚未真机刷入验证。"
+          fi

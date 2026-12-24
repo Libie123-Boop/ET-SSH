@@ -68,13 +68,31 @@ cd et-ssh
 python build.py
 ```
 
-`build.py` 把 `module/` 下所有文件放在 zip 根目录（Magisk/KernelSU 标准模块结构），按白名单设置可执行位：`bin/*`、`scripts/etsshctl`、`*.sh` 为 0755，其余 0644；输出：
+`build.py` 从 `module/module.prop` 的 `version=` 读取版本号，把 `module/` 下所有文件放在 zip 根目录（Magisk/KernelSU 标准模块结构），按白名单设置可执行位：`bin/*`、`scripts/etsshctl`、`*.sh` 为 0755，其余 0644；输出：
 
-- `dist/et-ssh-v1.0.0.zip`
+- `dist/et-ssh-<version>.zip`（当前为 `dist/et-ssh-v1.0.0.zip`）
 - `dist/SHA256SUMS`（包内每个文件的 sha256，加 zip 自身的 sha256）
 - `module/SHA256SUMS`（随包附带的二进制/脚本哈希清单）
 
 只打包 `module/` 里的运行时文件，不包含 `_tools/`、`_testdata/`、`_dropbear_src/`、`_ref_*`。
+
+### GitHub Actions 自动构建与发布
+
+仓库自带 `.github/workflows/release.yml`，不需要把二进制提交进仓库：
+
+1. 在 Ubuntu runner 上安装 `ziglang`，用 `python3 -m ziglang cc -target aarch64-linux-musl` 交叉编译 Dropbear 2026.95（`dropbear`、`dropbearkey`）。
+2. 下载官方 `EasyTier v2.6.4` 的 `Easytier-Magisk-v2.6.4.zip`，取 `easytier-core`、`easytier-cli`。
+3. 把两个组件放进被 `.gitignore` 忽略的 `module/bin/`，执行 `python3 build.py` 生成可刷入的模块 zip 和 `SHA256SUMS`。
+4. 每次构建都可从 Actions Artifacts 下载；推送形如 `v1.0.1` 的 tag 时，工作流要求 tag 与 `module/module.prop` 的 `version=` 一致，并自动创建/更新对应 GitHub Release，上传 `et-ssh-<version>.zip` 与 `SHA256SUMS`。`workflow_dispatch` 只构建并上传 artifact，不发布 Release。
+
+发新版本：改 `module/module.prop` 的 `version=`（通常同时加 `versionCode`）并提交，然后推送同名 tag，例如：
+
+```sh
+git tag v1.0.1
+git push org v1.0.1
+```
+
+注意：CI 只验证能构建出 flashable zip；真机刷入和开机行为仍需按 README 的自检步骤确认。
 
 ## 6. 本机离线验证
 

@@ -12,7 +12,18 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 MODULE = ROOT / "module"
 DIST = ROOT / "dist"
-VERSION = "v1.0.0"
+
+
+def read_version() -> str:
+    for line in (MODULE / "module.prop").read_text(encoding="utf-8").splitlines():
+        if line.startswith("version="):
+            version = line.split("=", 1)[1].strip()
+            if version:
+                return version
+    raise RuntimeError("module/module.prop 缺少 version=")
+
+
+VERSION = read_version()
 ZIP_PATH = DIST / f"et-ssh-{VERSION}.zip"
 
 EXEC_NAMES = {"etsshctl", "customize.sh", "service.sh", "uninstall.sh", "action.sh"}

@@ -175,7 +175,7 @@ cat /data/adb/etssh/log/service.log
 
 ## 构建与交接
 
-交接说明见 [HANDOVER.md](HANDOVER.md)；构建见 [BUILD.md](BUILD.md)。打包脚本：`python build.py`，生成 `dist/et-ssh-v1.0.0.zip` 和 `SHA256SUMS`。
+交接说明见 [HANDOVER.md](HANDOVER.md)；构建见 [BUILD.md](BUILD.md)。打包脚本：`python build.py`，按 `module/module.prop` 的版本生成 `dist/et-ssh-<version>.zip` 和 `SHA256SUMS`。仓库里的 `.github/workflows/release.yml` 会在推送 `v*` tag 时自动从源码构建可刷入的 zip，并把产物和 `SHA256SUMS` 发到 GitHub Release；`workflow_dispatch` 可手动构建产物。
 
 ## 第三方与许可
 
