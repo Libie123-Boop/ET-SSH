@@ -37,7 +37,7 @@ action.sh                      管理器里点「执行」时显示状态
 scripts/etsshctl               唯一有 root 权限的控制器
 webroot/index.html             单文件 WebUI（无外部脚本/字体/图片）
 defaults/easytier.toml         首次启动播种的配置模板
-bin/easytier-sshd              静态 arm64（EasyTier + 内置 SSH）
+bin/easytier-sshd              arm64 ELF，动态链接 Android bionic（EasyTier + 内置 SSH）
 licenses/                      第三方许可文本
 ```
 
@@ -143,7 +143,7 @@ tld_dns_zone = "et.net."
 
 - 所有 shell 脚本 `sh -n` 通过；WebUI 的 `<script>` 用 `node --check` 通过；页面不含 `innerHTML`/`eval`/`document.write`；
 - 控制器 `init`、`status`、`status-json`、`save-port`（含 99999 / 非数字拒绝）、`save-keys`（非法类型/短 blob 拒绝，合法 ed25519 条目保存并计数，清空后 SSH 停止）、`save-toml`（占位符/短 secret 拒绝；合法配置接受并写入，状态显示 `et_configured=true`、`virtual_ip` 正确）均按预期；
-- 二进制为静态 ELF aarch64（见 `SHA256SUMS`），版本见构建来源。
+- 二进制为 aarch64 ELF，动态链接 Android bionic（`/system/bin/linker64`，依赖 `libdl.so`、`libm.so`、`libc.so`）；SHA256 见 `SHA256SUMS`。
 
 未验证（需要真机）：
 

@@ -1,6 +1,6 @@
 # 构建说明（ET-SSH v2.0.0）
 
-目标：从 [backrise/EasyTier](https://github.com/backrise/EasyTier) 的 `feature/sshd` 分支源码交叉编译 `easytier-sshd`（arm64 静态 ELF），再把它打进 Magisk 模块 zip。GitHub Actions 已经配置好全流程；本地也可以按下面步骤复现。
+目标：从 [backrise/EasyTier](https://github.com/backrise/EasyTier) 的 `feature/sshd` 分支源码交叉编译 `easytier-sshd`（aarch64 ELF，动态链接 Android bionic），再把它打进 Magisk 模块 zip。GitHub Actions 已经配置好全流程；本地也可以按下面步骤复现。
 
 ## 1. 版本与来源
 
@@ -18,10 +18,11 @@
 2. `git clone --filter=blob:none --no-checkout https://github.com/backrise/EasyTier.git`，`git checkout --detach 4af9868…`。
 3. `rustup toolchain install stable --profile minimal`，`rustup target add aarch64-linux-android`。
 4. 在 runner 自带 Android SDK 的 `ndk/` 目录里找 NDK（`ANDROID_HOME` / `ANDROID_SDK_ROOT` / `/usr/local/lib/android/sdk`）。
-5. `cd build/easytier && bash script/build-android-sshd.sh arm64-v8a`。脚本内部执行 `cargo +stable build -p easytier --release --no-default-features --features sshd --target aarch64-linux-android --bin easytier-sshd`，把产物放到 `target/android-sshd/arm64-v8a/easytier-sshd`。
-6. 复制到 `module/bin/easytier-sshd`，`file` 确认是 aarch64 ELF，然后 `python3 build.py` 打包。
-7. 上传 artifact `et-ssh-<version>`（`dist/et-ssh-<version>.zip` + `dist/SHA256SUMS`）。
-8. 只有推送 `v*` tag 时：校验 tag 与 `module.prop` 的 `version` 一致，用 `gh release create/upload` 发布。`workflow_dispatch` 只出 artifact，不发布 Release。
+5. 安装 `protoc`（`sudo apt-get install -y protobuf-compiler`）：EasyTier 的 `easytier-proto` 构建脚本编译 `.proto` 时需要它，缺了会报 `Could not find protoc`。
+6. `cd build/easytier && bash script/build-android-sshd.sh arm64-v8a`。脚本内部执行 `cargo +stable build -p easytier --release --no-default-features --features sshd --target aarch64-linux-android --bin easytier-sshd`，把产物放到 `target/android-sshd/arm64-v8a/easytier-sshd`。
+7. 复制到 `module/bin/easytier-sshd`，`file` 确认是 aarch64 ELF，然后 `python3 build.py` 打包。
+8. 上传 artifact `et-ssh-<version>`（`dist/et-ssh-<version>.zip` + `dist/SHA256SUMS`）。
+9. 只有推送 `v*` tag 时：校验 tag 与 `module.prop` 的 `version` 一致，用 `gh release create/upload` 发布。`workflow_dispatch` 只出 artifact，不发布 Release。
 
 手动触发（注意用组织仓库，本地 `origin` 是个人镜像）：
 
@@ -63,7 +64,7 @@ cp target/android-sshd/arm64-v8a/easytier-sshd /path/to/et-ssh/module/bin/
 cd /path/to/et-ssh && python build.py
 ```
 
-编译需要 Rust stable（workspace `rust-version = "1.95"`、edition 2024）和 Android NDK。
+编译需要 Rust stable（workspace `rust-version = "1.95"`、edition 2024）、Android NDK 和 `protoc`（`protobuf-compiler`）。
 
 ## 4. 本机离线验证
 

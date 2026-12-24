@@ -11,7 +11,7 @@
 - 模块版本：`v2.0.0`（versionCode 2）
   - `easytier-sshd` 单进程，版本 `2.7.0`
   - 源码：<https://github.com/backrise/EasyTier> `feature/sshd` 分支，commit `4af9868cb2a00643bf505cf1637c28b08ff768fa`（2026-10-03）
-  - 由 `.github/workflows/release.yml` 在 GitHub Actions 上用 stable Rust + Android NDK 交叉编译（aarch64-linux-android，静态链接）
+  - 由 `.github/workflows/release.yml` 在 GitHub Actions 上用 stable Rust + Android NDK 交叉编译（aarch64-linux-android，动态链接 Android bionic）
 - 个人镜像：`Libie123-Boop/ET-SSH`
 - 状态：脚本语法、WebUI 语法、控制器离线逻辑测试通过，CI 出包；**尚未在已 root 的真机上刷入/开机实测**。
 
@@ -42,7 +42,7 @@ module/customize.sh / service.sh / uninstall.sh / action.sh
 module/scripts/etsshctl              唯一有 root 权限的控制器（v2）
 module/webroot/index.html            单文件 WebUI（无外部资源）
 module/defaults/easytier.toml        首次启动模板（占位符）
-module/bin/easytier-sshd             静态 arm64 ELF（CI 编译，不进 Git）
+module/bin/easytier-sshd             arm64 ELF，动态链接 Android bionic（CI 编译，不进 Git）
 module/licenses/EasyTier-LGPL-3.0.txt
 build.py                             打包并生成 SHA256SUMS
 BUILD.md / README.md / HANDOVER.md
