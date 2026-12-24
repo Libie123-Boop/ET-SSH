@@ -262,7 +262,7 @@ footer {
     <div class="brand">
       <div class="logo" aria-hidden="true">ET</div>
       <div>
-        <p class="eyebrow">EasyTier × Dropbear</p>
+        <p class="eyebrow">EasyTier × easytier-sshd</p>
         <h1>ET-SSH 控制台</h1>
       </div>
     </div>
@@ -284,7 +284,7 @@ footer {
     </article>
     <article class="stat">
       <div class="stat-head">
-        <span class="stat-title">Dropbear SSH</span>
+        <span class="stat-title">内置 SSH</span>
         <span id="sshBadge" class="pill">读取中</span>
       </div>
       <div id="sshValue" class="stat-value">—</div>
@@ -296,18 +296,18 @@ footer {
         <span id="sshPortBadge" class="pill">—</span>
       </div>
       <div id="sshAddr" class="stat-value mono">—</div>
-      <div id="sshHint" class="stat-sub">Dropbear 只监听 127.0.0.1，由 EasyTier 转发</div>
+      <div id="sshHint" class="stat-sub">easytier-sshd 在虚拟 IP 上直接监听 SSH</div>
     </article>
   </section>
 
   <section class="card">
     <h2>EasyTier 配置</h2>
-    <p>无 TUN 模式。必须填 <code>network_name</code>、<code>network_secret</code>（至少 8 位）、顶层 <code>ipv4</code>、至少一个真实的 <code>[[peer]] uri</code>，以及 <code>[flags] no_tun = true</code>。手机和电脑要在同一网络里，手机用你给它留的虚拟 IP。</p>
-    <label for="tomlInput" class="hint" style="display:block;margin-bottom:6px;">EasyTier TOML（保存后立刻校验并重启 EasyTier）</label>
+    <p>单进程 easytier-sshd，无 TUN。会读取 <code>network_identity.network_name</code>、<code>network_secret</code>（至少 8 位）、顶层 <code>ipv4</code>、<code>hostname</code>、<code>listeners</code>、<code>[[peer]] uri</code> 和 <code>[flags] tld_dns_zone</code>；其它字段不会生效。手机和电脑要在同一网络里，手机用你给它留的虚拟 IP。</p>
+    <label for="tomlInput" class="hint" style="display:block;margin-bottom:6px;">EasyTier TOML（保存后立刻校验并重启 easytier-sshd）</label>
     <textarea id="tomlInput" class="editor" rows="17" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" aria-label="EasyTier TOML 配置" placeholder="正在读取配置…"></textarea>
     <div class="row between" style="margin-top:10px;">
       <span id="tomlHint" class="hint">—</span>
-      <button type="button" id="saveTomlBtn" class="btn primary">保存并重启 EasyTier</button>
+      <button type="button" id="saveTomlBtn" class="btn primary">保存并重启 easytier-sshd</button>
     </div>
   </section>
 
@@ -324,7 +324,7 @@ footer {
 
   <section class="card">
     <h2>SSH 端口</h2>
-    <p>只改 Dropbear 在本机回环上的端口，不直接对外开端口。电脑连接：<code>ssh -p 端口 root@手机虚拟IP</code>；EasyTier 会把虚拟 IP 的同一端口送进 127.0.0.1。默认 22。</p>
+    <p>改 easytier-sshd 在虚拟 IP 上的 SSH 端口，不占手机本机端口。电脑连接：<code>ssh -p 端口 root@手机虚拟IP</code>。默认 22。</p>
     <div class="row">
       <label for="portInput" class="hint">端口（1–65535）</label>
       <input id="portInput" class="input mono" type="number" inputmode="numeric" min="1" max="65535" step="1" value="22" aria-label="SSH 端口">
@@ -340,7 +340,7 @@ footer {
         <button type="button" id="stopBtn" class="btn danger">停止</button>
       </div>
     </div>
-    <p style="margin-bottom:0;">「停止」只停到下次开机；模块不会因此被禁用。保存配置会重启对应服务。启动前请确认手机已加入 EasyTier 网络。</p>
+    <p style="margin-bottom:0;">「停止」只停到下次开机；模块不会因此被禁用。保存配置会重启 easytier-sshd。启动前请确认手机已加入 EasyTier 网络。</p>
   </section>
 
   <section class="card">
@@ -352,8 +352,8 @@ footer {
   </section>
 
   <footer>
-    ET-SSH v1.0.0 · EasyTier 2.6.4 · Dropbear 2026.95（musl static arm64）<br>
-    仅密钥登录 · SSH 只监听 127.0.0.1 · 所有配置存放在 /data/adb/etssh
+    ET-SSH v2.0.0 · EasyTier 2.7.0（sshd）· easytier-sshd 单进程<br>
+    仅密钥登录 · 无 TUN · 所有配置存放在 /data/adb/etssh
   </footer>
 </main>
 <script>
@@ -477,7 +477,7 @@ footer {
     var t = el('tomlInput').value;
     el('tomlHint').textContent = dirtyToml
       ? '有未保存的修改 · ' + t.length + ' 字符'
-      : '已读取 · ' + t.length + ' 字符 · 保存会重启 EasyTier';
+      : '已读取 · ' + t.length + ' 字符 · 保存会重启 easytier-sshd';
     el('keysHint').textContent = dirtyKeys
       ? '有未保存的修改 · 保存后会重启 SSH'
       : (lastKeysCount > 0 ? '当前生效 ' + lastKeysCount + ' 把公钥' : '还没有生效的公钥，SSH 不会启动');
@@ -520,7 +520,7 @@ footer {
     }
 
     el('sshAddr').textContent = 'root@' + (ip || '<虚拟IP>') + ' -p ' + port;
-    el('sshHint').textContent = 'Dropbear 只监听 127.0.0.1:' + port + '，由 EasyTier 把虚拟 IP 的同一端口转进来';
+    el('sshHint').textContent = 'easytier-sshd 在虚拟 IP:' + port + ' 上直接提供 SSH，不占本机端口';
     setPill(el('sshPortBadge'), '', '端口 ' + port);
     lastKeysCount = Number(s.ssh_keys) || 0;
     el('portInput').value = port;
@@ -640,7 +640,7 @@ footer {
 
     el('stopBtn').addEventListener('click', function () {
       if (busyCount > 0) return;
-      if (!window.confirm('停止 EasyTier 和 Dropbear？下次开机仍会自动启动。')) return;
+      if (!window.confirm('停止 easytier-sshd？下次开机仍会自动启动。')) return;
       applyAction(CTL + ' stop', 'ET-SSH 已停止', true);
     });
 

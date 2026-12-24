@@ -1,5 +1,6 @@
 #!/system/bin/sh
-# ET-SSH controller: root-only, POSIX sh (Android mksh / BusyBox ash).
+# ET-SSH controller v2: one easytier-sshd process (EasyTier + embedded SSH).
+# root-only, POSIX sh (Android mksh / BusyBox ash).
 # User data lives in /data/adb/etssh. Module files are never modified at runtime.
 
 set -u
@@ -51,13 +52,11 @@ SSH_DIR="$DATA_DIR/.ssh"
 KEYS_FILE="$SSH_DIR/authorized_keys"
 PORT_FILE="$CONFIG_DIR/ssh_port"
 HOSTKEY_DIR="$DATA_DIR/hostkeys"
-HOSTKEY="$HOSTKEY_DIR/dropbear_ed25519_host_key"
 RUN_DIR="$DATA_DIR/run"
 LOG_DIR="$DATA_DIR/log"
-ET_PID="$RUN_DIR/easytier.pid"
-SSH_PID="$RUN_DIR/dropbear.pid"
-ET_LOG="$LOG_DIR/easytier.log"
-SSH_LOG="$LOG_DIR/dropbear.log"
+DAEMON_BIN="$BIN_DIR/easytier-sshd"
+DAEMON_PID="$RUN_DIR/easytier-sshd.pid"
+DAEMON_LOG="$LOG_DIR/easytier-sshd.log"
 SERVICE_LOG="$LOG_DIR/service.log"
 
 ensure_dirs() {
@@ -113,40 +112,36 @@ key_count() {
     fi
 }
 
-# ---------- config validation ----------
+# ---------- config (easytier.toml -> CLI flags of easytier-sshd) ----------
+#
+# easytier-sshd only accepts command-line flags. This awk extracts the fields
+# it can carry and validates them:
+#   network_identity.network_name / network_secret, top-level ipv4, hostname
+#   (fallback: instance_name), listeners = [...], [[peer]] uri, [flags] tld_dns_zone
+# Everything else in the TOML is ignored on purpose.
 
-validate_toml() {
-    cfg="$1"
-    [ -f "$cfg" ] || { printf 'etsshctl: 配置文件不存在\n' >&2; return 1; }
-    [ -s "$cfg" ] || { printf 'etsshctl: 配置文件为空\n' >&2; return 1; }
-    msg=$(bb awk "$TOML_AWK" "$cfg" 2>/dev/null) || {
-        case "$msg" in
-            name) printf 'etsshctl: network_identity.network_name 未填写\n' >&2 ;;
-            secret) printf 'etsshctl: network_secret 至少 8 个字符，且不能是占位符\n' >&2 ;;
-            ipv4_missing) printf 'etsshctl: 顶层 ipv4 未填写（例如 10.144.144.1，不要带 /24）\n' >&2 ;;
-            ipv4_invalid) printf 'etsshctl: ipv4 不是有效的虚拟 IPv4 地址（不要带 /24）\n' >&2 ;;
-            dhcp) printf 'etsshctl: no-tun 模式请设 dhcp = false，并使用静态 ipv4\n' >&2 ;;
-            peer) printf 'etsshctl: 至少需要一个 [[peer]]，uri 要填真实地址（例如 tcp://1.2.3.4:11010）\n' >&2 ;;
-            no_tun) printf 'etsshctl: [flags] 必须设 no_tun = true\n' >&2 ;;
-            *) printf 'etsshctl: 配置文件校验失败\n' >&2 ;;
-        esac
-        return 1
-    }
-    return 0
-}
-
-TOML_AWK='
+EXTRACT_AWK='
 function trim(s) {
     sub(/^[ \t\r]+/, "", s)
     sub(/[ \t\r]+$/, "", s)
     return s
 }
-function unquote(v, t) {
+function strip_comment(v,   i, c, q) {
+    q = 0
+    for (i = 1; i <= length(v); i++) {
+        c = substr(v, i, 1)
+        if (q) { if (c == "\"") q = 0 }
+        else if (c == "\"") q = 1
+        else if (c == "#") return substr(v, 1, i - 1)
+    }
+    return v
+}
+function unquote(v,   t) {
     t = trim(v)
     if (t ~ /^".*"$/) return substr(t, 2, length(t) - 2)
     return ""
 }
-function is_ipv4(s, n, a, i, v) {
+function is_ipv4(s,   n, a, i, v) {
     n = split(s, a, ".")
     if (n != 4) return 0
     for (i = 1; i <= 4; i++) {
@@ -158,15 +153,29 @@ function is_ipv4(s, n, a, i, v) {
     if (a[1] + 0 == 0 || a[4] + 0 == 0 || a[4] + 0 == 255) return 0
     return 1
 }
-BEGIN { sec = ""; name = ""; secret = ""; ipv4 = ""; peer_ok = 0; no_tun = ""; dhcp = "" }
+function collect(kind, s,   m) {
+    while (match(s, /"[^"]*"/)) {
+        m = substr(s, RSTART + 1, RLENGTH - 2)
+        if (kind == "listen") { nl++; listens[nl] = m }
+        else if (m != "") { np++; peers[np] = m }
+        s = substr(s, RSTART + RLENGTH)
+    }
+    return s
+}
+BEGIN { sec=""; in_list=0; np=0; nl=0; name=""; secret=""; ipv4=""; host=""; inst=""; tld="" }
 {
     line = $0
     sub(/\r$/, "", line)
     t = trim(line)
     if (t == "" || substr(t, 1, 1) == "#") next
+
+    if (in_list) {
+        s = collect("listen", line)
+        if (index(s, "]") > 0) in_list = 0
+        next
+    }
     if (t ~ /^\[\[.*\]\]$/) {
-        inner = trim(substr(t, 3, length(t) - 4))
-        sec = inner
+        sec = trim(substr(t, 3, length(t) - 4))
         next
     }
     if (t ~ /^\[.*\]$/) {
@@ -176,65 +185,109 @@ BEGIN { sec = ""; name = ""; secret = ""; ipv4 = ""; peer_ok = 0; no_tun = ""; d
     eq = index(t, "=")
     if (eq == 0) next
     k = trim(substr(t, 1, eq - 1))
-    v = trim(substr(t, eq + 1))
-    u = unquote(v)
-    if (sec == "" && k == "ipv4") ipv4 = u
-    else if (sec == "network_identity" && k == "network_name") name = u
-    else if (sec == "network_identity" && k == "network_secret") secret = u
-    else if (sec == "peer" && k == "uri") {
-        if (u != "" && index(u, "://") > 3 && length(u) > index(u, "://") + 3 && index(u, "YOUR") == 0 && index(u, "CHANGE_ME") == 0) peer_ok = 1
+    v = trim(strip_comment(substr(t, eq + 1)))
+    if (v ~ /^\[/) {
+        if (k == "listeners" && sec == "") {
+            s = collect("listen", substr(v, 2))
+            if (index(s, "]") == 0) in_list = 1
+        }
+        next
     }
-    else if (sec == "flags" && k == "no_tun") no_tun = trim(v)
-    else if (sec == "" && k == "dhcp") dhcp = trim(v)
+    u = unquote(v)
+    if (sec == "") {
+        if (k == "ipv4") ipv4 = u
+        else if (k == "hostname") host = u
+        else if (k == "instance_name") inst = u
+    } else if (sec == "network_identity") {
+        if (k == "network_name") name = u
+        else if (k == "network_secret") secret = u
+    } else if (sec == "peer") {
+        if (k == "uri" && u != "") { np++; peers[np] = u }
+    } else if (sec == "flags") {
+        if (k == "tld_dns_zone") tld = u
+    }
 }
 END {
-    if (name == "" || name == "CHANGE_ME_NETWORK") {
-        print "name"; exit 1
+    if (name == "" || name == "CHANGE_ME_NETWORK") { print "error\tname"; exit 1 }
+    if (length(secret) < 8 || secret == "CHANGE_ME_SECRET") { print "error\tsecret"; exit 1 }
+    if (ipv4 == "") { print "error\tipv4_missing"; exit 1 }
+    if (!is_ipv4(ipv4)) { print "error\tipv4_invalid"; exit 1 }
+    ok = 0
+    for (i = 1; i <= np; i++) {
+        if (peers[i] ~ /^[A-Za-z][A-Za-z0-9+.-]*:\/\// && peers[i] !~ /YOUR/ && peers[i] !~ /CHANGE_ME/) ok = 1
     }
-    if (length(secret) < 8 || secret == "CHANGE_ME_SECRET") {
-        print "secret"; exit 1
-    }
-    if (ipv4 == "") {
-        print "ipv4_missing"; exit 1
-    }
-    if (!is_ipv4(ipv4)) {
-        print "ipv4_invalid"; exit 1
-    }
-    if (dhcp == "true") {
-        print "dhcp"; exit 1
-    }
-    if (!peer_ok) {
-        print "peer"; exit 1
-    }
-    if (no_tun != "true") {
-        print "no_tun"; exit 1
-    }
+    if (!ok) { print "error\tpeer"; exit 1 }
+    if (host == "") host = inst
+    print "net_name\t" name
+    print "net_secret\t" secret
+    print "ipv4\t" ipv4
+    if (host != "") print "hostname\t" host
+    if (tld != "") print "tld\t" tld
+    for (i = 1; i <= np; i++) print "peer\t" peers[i]
+    for (i = 1; i <= nl; i++) print "listen\t" listens[i]
+    print "error\tnone"
 }'
 
-toml_ipv4() {
-    bb awk '
-    function trim(s) { sub(/^[ \t\r]+/, "", s); sub(/[ \t\r]+$/, "", s); return s }
-    BEGIN { sec = "" }
-    {
-        line = $0
-        sub(/\r$/, "", line)
-        t = trim(line)
-        if (t == "" || substr(t, 1, 1) == "#") next
-        if (t ~ /^\[\[.*\]\]$/) { sec = "[[x]]"; next }
-        if (t ~ /^\[.*\]$/) { sec = trim(substr(t, 2, length(t) - 2)); next }
-        if (sec == "") {
-            eq = index(t, "=")
-            if (eq > 0) {
-                k = trim(substr(t, 1, eq - 1))
-                if (k == "ipv4") {
-                    v = trim(substr(t, eq + 1))
-                    if (v ~ /^".*"$/) v = substr(v, 2, length(v) - 2)
-                    print v
-                    exit
-                }
-            }
-        }
-    }' "$1"
+# Fields parsed by the last successful config_load().
+C_NET_NAME=""
+C_NET_SECRET=""
+C_HOSTNAME=""
+C_IPV4=""
+C_TLD=""
+C_PEERS=""
+C_LISTENERS=""
+CFG_ERR=""
+
+config_load() {
+    cfg="$1"
+    C_NET_NAME=""; C_NET_SECRET=""; C_HOSTNAME=""; C_IPV4=""; C_TLD=""
+    C_PEERS=""; C_LISTENERS=""; CFG_ERR=""
+    [ -f "$cfg" ] || { CFG_ERR="missing"; return 1; }
+    [ -s "$cfg" ] || { CFG_ERR="empty"; return 1; }
+    tmpl="$RUN_DIR/.cfg.$$"
+    mkdir -p "$RUN_DIR" 2>/dev/null
+    if ! bb awk "$EXTRACT_AWK" "$cfg" > "$tmpl" 2>/dev/null; then
+        [ -s "$tmpl" ] || { rm -f "$tmpl"; CFG_ERR="awk"; return 1; }
+    fi
+    while IFS="$(printf '\t')" read -r kind value; do
+        case "$kind" in
+            error) CFG_ERR="$value" ;;
+            net_name) C_NET_NAME="$value" ;;
+            net_secret) C_NET_SECRET="$value" ;;
+            hostname) C_HOSTNAME="$value" ;;
+            ipv4) C_IPV4="$value" ;;
+            tld) C_TLD="$value" ;;
+            peer) C_PEERS="${C_PEERS}${value}
+" ;;
+            listen) C_LISTENERS="${C_LISTENERS}${value}
+" ;;
+        esac
+    done < "$tmpl"
+    rm -f "$tmpl"
+    [ "$CFG_ERR" = "none" ] && return 0
+    CFG_ERR="${CFG_ERR:-awk}"
+    return 1
+}
+
+cfg_error_msg() {
+    case "$1" in
+        name) printf 'etsshctl: network_identity.network_name 未填写\n' >&2 ;;
+        secret) printf 'etsshctl: network_secret 至少 8 个字符，且不能是占位符\n' >&2 ;;
+        ipv4_missing) printf 'etsshctl: 顶层 ipv4 未填写（例如 10.144.144.1，不要带 /24）\n' >&2 ;;
+        ipv4_invalid) printf 'etsshctl: ipv4 不是有效的虚拟 IPv4 地址（不要带 /24）\n' >&2 ;;
+        peer) printf 'etsshctl: 至少需要一个 [[peer]]，uri 要填真实地址（例如 tcp://1.2.3.4:11010）\n' >&2 ;;
+        missing) printf 'etsshctl: 配置文件不存在\n' >&2 ;;
+        empty) printf 'etsshctl: 配置文件为空\n' >&2 ;;
+        *) printf 'etsshctl: 配置文件校验失败\n' >&2 ;;
+    esac
+}
+
+validate_toml() {
+    if config_load "$1"; then
+        return 0
+    fi
+    cfg_error_msg "$CFG_ERR"
+    return 1
 }
 
 KEYS_AWK='
@@ -316,18 +369,9 @@ pid_matches() {
     esac
 }
 
-et_pid_running() {
-    pid=$(pid_from_file "$ET_PID")
-    if pid_running "$pid" && pid_matches "$pid" "$BIN_DIR/easytier-core"; then
-        printf '%s\n' "$pid"
-        return 0
-    fi
-    return 1
-}
-
-ssh_pid_running() {
-    pid=$(pid_from_file "$SSH_PID")
-    if pid_running "$pid" && pid_matches "$pid" "$BIN_DIR/dropbear"; then
+daemon_pid_running() {
+    pid=$(pid_from_file "$DAEMON_PID")
+    if pid_running "$pid" && pid_matches "$pid" "$DAEMON_BIN"; then
         printf '%s\n' "$pid"
         return 0
     fi
@@ -347,89 +391,81 @@ stop_daemon() {
     fi
 }
 
+# Stop easytier-sshd and also any v1 leftover (easytier-core + dropbear) that
+# may still be running after an in-place module update.
 stop_et() {
-    pid=$(et_pid_running 2>/dev/null || true)
+    pid=$(daemon_pid_running 2>/dev/null || true)
     if [ -n "$pid" ]; then
-        stop_daemon "$pid" "EasyTier"
+        stop_daemon "$pid" "easytier-sshd"
     fi
-    rm -f "$ET_PID"
-}
-
-stop_ssh() {
-    pid=$(ssh_pid_running 2>/dev/null || true)
-    if [ -n "$pid" ]; then
-        stop_daemon "$pid" "Dropbear"
-    fi
-    rm -f "$SSH_PID"
+    rm -f "$DAEMON_PID"
+    for legacy in easytier-core dropbear; do
+        lpid=$(pid_from_file "$RUN_DIR/$legacy.pid")
+        if pid_running "$lpid" && pid_matches "$lpid" "$BIN_DIR/$legacy"; then
+            stop_daemon "$lpid" "旧版 $legacy"
+        fi
+        rm -f "$RUN_DIR/$legacy.pid"
+    done
 }
 
 start_et() {
-    pid=$(et_pid_running 2>/dev/null || true)
+    pid=$(daemon_pid_running 2>/dev/null || true)
     if [ -n "$pid" ]; then
         return 0
     fi
-    rm -f "$ET_PID"
-    if ! validate_toml "$ET_CFG"; then
-        log_msg "EasyTier 配置未通过检查，未启动"
+    rm -f "$DAEMON_PID"
+    if ! config_load "$ET_CFG"; then
+        cfg_error_msg "$CFG_ERR"
+        log_msg "easytier-sshd 配置未通过检查，未启动"
         return 1
     fi
-    if [ ! -x "$BIN_DIR/easytier-core" ]; then
-        printf 'etsshctl: 缺少可执行的 easytier-core\n' >&2
-        log_msg "缺少 easytier-core"
-        return 1
-    fi
-    : > "$ET_LOG"
-    "$BIN_DIR/easytier-core" -c "$ET_CFG" >> "$ET_LOG" 2>&1 < /dev/null &
-    pid=$!
-    printf '%s\n' "$pid" > "$ET_PID"
-    sleep 1
-    if pid_running "$pid" && pid_matches "$pid" "$BIN_DIR/easytier-core"; then
-        log_msg "EasyTier 已启动 (PID $pid)"
-        return 0
-    fi
-    rm -f "$ET_PID"
-    printf 'etsshctl: EasyTier 启动失败，请查看日志 %s\n' "$ET_LOG" >&2
-    log_msg "EasyTier 启动失败（见 easytier.log）"
-    return 1
-}
-
-start_ssh() {
-    pid=$(ssh_pid_running 2>/dev/null || true)
-    if [ -n "$pid" ]; then
-        return 0
-    fi
-    rm -f "$SSH_PID"
     keys=$(key_count)
     if [ "$keys" -eq 0 ]; then
-        log_msg "未配置 SSH 公钥，跳过 Dropbear 启动"
+        log_msg "未配置 SSH 公钥，跳过 easytier-sshd 启动"
         return 0
     fi
-    if [ ! -x "$BIN_DIR/dropbear" ] || [ ! -x "$BIN_DIR/dropbearkey" ]; then
-        printf 'etsshctl: 缺少可执行的 dropbear / dropbearkey\n' >&2
-        log_msg "缺少 dropbear 二进制"
+    if [ ! -x "$DAEMON_BIN" ]; then
+        printf 'etsshctl: 缺少可执行的 easytier-sshd\n' >&2
+        log_msg "缺少 easytier-sshd"
         return 1
     fi
-    : > "$SSH_LOG"
-    if [ ! -f "$HOSTKEY" ]; then
-        if ! "$BIN_DIR/dropbearkey" -t ed25519 -f "$HOSTKEY" >> "$SSH_LOG" 2>&1; then
-            printf 'etsshctl: 生成 SSH 主机密钥失败，见日志 %s\n' "$SSH_LOG" >&2
-            log_msg "生成 SSH 主机密钥失败"
-            return 1
-        fi
-        chmod 600 "$HOSTKEY" 2>/dev/null
+    : > "$DAEMON_LOG"
+    set -- "$DAEMON_BIN" \
+        --network-name "$C_NET_NAME" \
+        --network-secret "$C_NET_SECRET" \
+        --ipv4 "$C_IPV4/24" \
+        --ssh-authorized-keys "$KEYS_FILE" \
+        --ssh-state-dir "$HOSTKEY_DIR" \
+        --ssh-shell /system/bin/sh \
+        --ssh-port "$(read_port)" \
+        --console-log-level info
+    [ -n "$C_HOSTNAME" ] && set -- "$@" --hostname "$C_HOSTNAME"
+    [ -n "$C_TLD" ] && set -- "$@" --tld-dns-zone "$C_TLD"
+    if [ -n "$C_LISTENERS" ]; then
+        while IFS= read -r line; do
+            [ -n "$line" ] && set -- "$@" --listener "$line"
+        done <<ETSH_LISTENERS
+$C_LISTENERS
+ETSH_LISTENERS
     fi
-    port=$(read_port)
-    "$BIN_DIR/dropbear" -F -E -p "127.0.0.1:$port" -r "$HOSTKEY" -D "$SSH_DIR" -s -g -K 30 >> "$SSH_LOG" 2>&1 < /dev/null &
+    if [ -n "$C_PEERS" ]; then
+        while IFS= read -r line; do
+            [ -n "$line" ] && set -- "$@" --peer "$line"
+        done <<ETSH_PEERS
+$C_PEERS
+ETSH_PEERS
+    fi
+    "$@" >> "$DAEMON_LOG" 2>&1 < /dev/null &
     pid=$!
-    printf '%s\n' "$pid" > "$SSH_PID"
+    printf '%s\n' "$pid" > "$DAEMON_PID"
     sleep 1
-    if pid_running "$pid" && pid_matches "$pid" "$BIN_DIR/dropbear"; then
-        log_msg "Dropbear 已启动 (127.0.0.1:$port, PID $pid, 公钥 $keys 把)"
+    if pid_running "$pid" && pid_matches "$pid" "$DAEMON_BIN"; then
+        log_msg "easytier-sshd 已启动 (PID $pid, 虚拟 IP $C_IPV4, SSH 端口 $(read_port), 公钥 $keys 把)"
         return 0
     fi
-    rm -f "$SSH_PID"
-    printf 'etsshctl: Dropbear 启动失败（端口 %s），请查看日志 %s\n' "$port" "$SSH_LOG" >&2
-    log_msg "Dropbear 启动失败（见 dropbear.log）"
+    rm -f "$DAEMON_PID"
+    printf 'etsshctl: easytier-sshd 启动失败，请查看日志 %s\n' "$DAEMON_LOG" >&2
+    log_msg "easytier-sshd 启动失败（见 easytier-sshd.log）"
     return 1
 }
 
@@ -442,93 +478,76 @@ cmd_init() {
 
 cmd_start() {
     ensure_layout
-    rc_a=0
-    rc_b=0
-    start_et || rc_a=1
-    start_ssh || rc_b=1
-    if [ "$rc_a" -eq 0 ] && [ "$rc_b" -eq 0 ]; then
-        printf 'ET-SSH 已启动\n'
+    if start_et; then
+        if daemon_pid_running >/dev/null 2>&1; then
+            printf 'ET-SSH 已启动\n'
+        else
+            printf 'ET-SSH 未启动：还没有配置 SSH 公钥\n'
+        fi
         return 0
     fi
-    printf 'etsshctl: ET-SSH 未完全启动，请查看日志目录 %s\n' "$LOG_DIR" >&2
+    printf 'etsshctl: ET-SSH 未启动，请查看日志目录 %s\n' "$LOG_DIR" >&2
     return 1
 }
 
 cmd_stop() {
-    stop_ssh
     stop_et
     printf 'ET-SSH 已停止\n'
 }
 
 cmd_restart() {
     ensure_layout
-    stop_ssh
     stop_et
     cmd_start
 }
 
 cmd_status_json() {
     ensure_layout
-    et_pid=$(et_pid_running 2>/dev/null || true)
-    ssh_pid=$(ssh_pid_running 2>/dev/null || true)
+    daemon_pid=$(daemon_pid_running 2>/dev/null || true)
     keys=$(key_count)
     port=$(read_port)
-    et_run=false
-    ssh_run=false
     et_ok=false
-    et_pid_num=0
-    ssh_pid_num=0
-    [ -n "$et_pid" ] && { et_run=true; et_pid_num="$et_pid"; }
-    [ -n "$ssh_pid" ] && { ssh_run=true; ssh_pid_num="$ssh_pid"; }
-    if validate_toml "$ET_CFG" >/dev/null 2>&1; then
-        et_ok=true
-    fi
     ip=""
-    if [ "$et_ok" = true ]; then
-        ip=$(toml_ipv4 "$ET_CFG" 2>/dev/null)
-        case "$ip" in
-            ''|*[!0-9.]*) ip=""; et_ok=false ;;
-        esac
+    if config_load "$ET_CFG"; then
+        et_ok=true
+        ip="$C_IPV4"
     fi
+    run=false
+    pid_num=0
+    [ -n "$daemon_pid" ] && { run=true; pid_num="$daemon_pid"; }
     et_detail="not_running"
     if [ "$et_ok" != true ]; then
         et_detail="config_invalid"
-    elif [ -n "$et_pid" ]; then
+    elif [ -n "$daemon_pid" ]; then
         et_detail="ok"
     fi
     ssh_detail="not_running"
     if [ "$keys" -eq 0 ]; then
         ssh_detail="no_keys"
-    elif [ -n "$ssh_pid" ]; then
+    elif [ -n "$daemon_pid" ]; then
         ssh_detail="ok"
     fi
     printf '{"et_running":%s,"et_pid":%s,"et_detail":"%s","et_configured":%s,"virtual_ip":"%s","ssh_running":%s,"ssh_pid":%s,"ssh_detail":"%s","ssh_port":%s,"ssh_keys":%s}\n' \
-        "$et_run" "$et_pid_num" "$et_detail" "$et_ok" "$ip" "$ssh_run" "$ssh_pid_num" "$ssh_detail" "$port" "$keys"
+        "$run" "$pid_num" "$et_detail" "$et_ok" "$ip" "$run" "$pid_num" "$ssh_detail" "$port" "$keys"
 }
 
 cmd_status() {
     ensure_layout
-    et_pid=$(et_pid_running 2>/dev/null || true)
-    ssh_pid=$(ssh_pid_running 2>/dev/null || true)
+    daemon_pid=$(daemon_pid_running 2>/dev/null || true)
     keys=$(key_count)
     port=$(read_port)
-    if [ -n "$et_pid" ]; then
-        printf 'EasyTier : 运行中 (PID %s)\n' "$et_pid"
-    elif validate_toml "$ET_CFG" >/dev/null 2>&1; then
-        printf 'EasyTier : 已停止\n'
-    else
-        printf 'EasyTier : 已停止（配置未通过检查）\n'
-    fi
-    if [ -n "$ssh_pid" ]; then
-        printf 'Dropbear : 运行中 (127.0.0.1:%s, PID %s, 公钥 %s 把)\n' "$port" "$ssh_pid" "$keys"
+    if [ -n "$daemon_pid" ]; then
+        printf 'easytier-sshd : 运行中 (PID %s)\n' "$daemon_pid"
     elif [ "$keys" -eq 0 ]; then
-        printf 'Dropbear : 未启动（还没有配置 SSH 公钥）\n'
+        printf 'easytier-sshd : 未启动（还没有配置 SSH 公钥）\n'
+    elif config_load "$ET_CFG"; then
+        printf 'easytier-sshd : 已停止\n'
     else
-        printf 'Dropbear : 已停止 (端口 %s)\n' "$port"
+        printf 'easytier-sshd : 已停止（配置未通过检查）\n'
     fi
     ip=""
-    if validate_toml "$ET_CFG" >/dev/null 2>&1; then
-        ip=$(toml_ipv4 "$ET_CFG" 2>/dev/null)
+    if config_load "$ET_CFG" 2>/dev/null; then
+        ip="$C_IPV4"
     fi
     if [ -n "$ip" ]; then
         printf 'SSH 地址 : ssh -p %s root@%s（电脑需已加入同一 EasyTier 网络）\n' "$port" "$ip"
@@ -552,10 +571,8 @@ cmd_get_keys() {
 cmd_get_logs() {
     ensure_layout
     {
-        printf '== EasyTier ==\n'
-        bb tail -n 80 "$ET_LOG" 2>/dev/null
-        printf '\n== Dropbear ==\n'
-        bb tail -n 80 "$SSH_LOG" 2>/dev/null
+        printf '== easytier-sshd ==\n'
+        bb tail -n 120 "$DAEMON_LOG" 2>/dev/null
         printf '\n== 控制脚本 ==\n'
         bb tail -n 40 "$SERVICE_LOG" 2>/dev/null
         printf '\n'
@@ -581,7 +598,7 @@ cmd_save_toml() {
     chmod 600 "$ET_CFG" 2>/dev/null
     stop_et
     if start_et; then
-        printf 'EasyTier 配置已保存并启动\n'
+        printf 'EasyTier 配置已保存并应用\n'
     else
         printf 'EasyTier 配置已保存，但启动失败，请查看日志\n' >&2
         exit 1
@@ -621,14 +638,14 @@ cmd_save_keys() {
         die "无法保存公钥"
     fi
     chmod 600 "$KEYS_FILE" 2>/dev/null
-    stop_ssh
+    stop_et
     keys=$(key_count)
     if [ "$keys" -eq 0 ]; then
         log_msg "公钥列表已清空，SSH 保持停止"
         printf '公钥已清空，SSH 已停止\n'
         return 0
     fi
-    if start_ssh; then
+    if start_et; then
         printf '公钥已保存（%s 把），SSH 已启动\n' "$keys"
     else
         printf '公钥已保存，但 SSH 启动失败，请查看日志\n' >&2
@@ -645,23 +662,23 @@ cmd_save_port() {
     if [ "${#raw}" -gt 6 ]; then
         die "端口必须是 1–65535 的整数"
     fi
-    p=$(printf '%s' "$raw" | bb sed 's/^0*//')
-    case "$p" in
+    newport=$(printf '%s' "$raw" | bb sed 's/^0*//')
+    case "$newport" in
         ''|*[!0-9]*) die "端口必须是 1–65535 的整数" ;;
     esac
-    if [ "${#p}" -gt 5 ] || ! [ "$p" -ge 1 ] || ! [ "$p" -le 65535 ]; then
+    if [ "${#newport}" -gt 5 ] || ! [ "$newport" -ge 1 ] || ! [ "$newport" -le 65535 ]; then
         die "端口必须是 1–65535 的整数"
     fi
     ensure_layout
     tmp="$CONFIG_DIR/.port.$$"
-    printf '%s\n' "$p" > "$tmp" || die "无法写入端口配置"
+    printf '%s\n' "$newport" > "$tmp" || die "无法写入端口配置"
     chmod 600 "$tmp" 2>/dev/null
     mv "$tmp" "$PORT_FILE" || die "无法保存端口配置"
-    stop_ssh
-    if start_ssh; then
-        printf 'SSH 端口已设为 %s\n' "$p"
+    stop_et
+    if start_et; then
+        printf 'SSH 端口已设为 %s\n' "$newport"
     else
-        printf '端口已保存为 %s，但 SSH 启动失败，请查看日志\n' "$p" >&2
+        printf '端口已保存为 %s，但 SSH 启动失败，请查看日志\n' "$newport" >&2
         exit 1
     fi
 }

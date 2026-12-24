@@ -1,13 +1,11 @@
 #!/system/bin/sh
 
-ui_print "- ET-SSH: EasyTier no-tun + Dropbear"
+ui_print "- ET-SSH: easytier-sshd (EasyTier + embedded SSH, single process)"
 
-chmod 0755 "$MODPATH/bin/easytier-core" "$MODPATH/bin/easytier-cli" \
-    "$MODPATH/bin/dropbear" "$MODPATH/bin/dropbearkey" \
+chmod 0755 "$MODPATH/bin/easytier-sshd" \
     "$MODPATH/scripts/etsshctl" "$MODPATH/service.sh" \
     "$MODPATH/action.sh" "$MODPATH/uninstall.sh" "$MODPATH/customize.sh" 2>/dev/null
 chmod 0644 "$MODPATH/module.prop" "$MODPATH/defaults/easytier.toml" \
-    "$MODPATH/system/etc/passwd" "$MODPATH/system/etc/shells" \
     "$MODPATH/webroot/index.html" 2>/dev/null
 
 if sh "$MODPATH/scripts/etsshctl" init; then

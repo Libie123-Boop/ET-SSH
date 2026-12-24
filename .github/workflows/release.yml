@@ -9,6 +9,11 @@ on:
 permissions:
   contents: write
 
+env:
+  # easytier-sshd lives on this fork/branch only; pin the commit so builds stay reproducible.
+  EASYTIER_REPO: https://github.com/backrise/EasyTier.git
+  EASYTIER_REF: 4af9868cb2a00643bf505cf1637c28b08ff768fa
+
 jobs:
   build:
     runs-on: ubuntu-24.04
@@ -26,74 +31,54 @@ jobs:
           echo "value=$version" >> "$GITHUB_OUTPUT"
           echo "ET-SSH version: $version"
 
-      - name: Install build dependencies
+      - name: Checkout EasyTier with the sshd feature
         shell: bash
         run: |
           set -euo pipefail
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential curl unzip python3-pip
-          python3 -m pip install --user --break-system-packages ziglang
-          python3 -m ziglang version
-
-      - name: Prepare aarch64-linux-musl wrappers
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p _tools
-          cat > _tools/aarch64-linux-musl-cc <<'EOF'
-          #!/bin/sh
-          exec python3 -m ziglang cc -target aarch64-linux-musl "$@"
-          EOF
-          cat > _tools/aarch64-linux-musl-ar <<'EOF'
-          #!/bin/sh
-          exec python3 -m ziglang ar "$@"
-          EOF
-          cat > _tools/aarch64-linux-musl-ranlib <<'EOF'
-          #!/bin/sh
-          exec python3 -m ziglang ranlib "$@"
-          EOF
-          cat > _tools/aarch64-linux-musl-strip <<'EOF'
-          #!/bin/sh
-          exit 0
-          EOF
-          chmod +x _tools/aarch64-linux-musl-*
-
-      - name: Download and build Dropbear 2026.95
-        shell: bash
-        run: |
-          set -euo pipefail
-          curl -fsSL -o dropbear.tar.gz https://github.com/mkj/dropbear/archive/refs/tags/DROPBEAR_2026.95.tar.gz
           mkdir -p build
-          tar -xzf dropbear.tar.gz -C build
-          export PATH="$PWD/_tools:$PATH"
+          git clone --filter=blob:none --no-checkout "$EASYTIER_REPO" build/easytier
+          cd build/easytier
+          git checkout --detach "$EASYTIER_REF"
+          git log -1 --oneline
+          ls easytier/src/instance/ssh
+          ls script/build-android-sshd.sh
+
+      - name: Install Rust stable and the Android target
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add aarch64-linux-android --toolchain stable
+          cargo --version
+          rustc --version
+
+      - name: Locate Android NDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "ANDROID_HOME=${ANDROID_HOME:-} ANDROID_SDK_ROOT=${ANDROID_SDK_ROOT:-} ANDROID_NDK_HOME=${ANDROID_NDK_HOME:-} ANDROID_NDK_ROOT=${ANDROID_NDK_ROOT:-}"
+          for base in "${ANDROID_HOME:-}" "${ANDROID_SDK_ROOT:-}" /usr/local/lib/android/sdk; do
+            [ -n "$base" ] && [ -d "$base/ndk" ] && ls "$base/ndk" && exit 0
+          done
+          echo "no NDK found under the SDK dirs" >&2
+          exit 1
+
+      - name: Build easytier-sshd (arm64-v8a)
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd build/easytier
+          bash script/build-android-sshd.sh arm64-v8a
           mkdir -p "$GITHUB_WORKSPACE/module/bin"
-          cd build/dropbear-DROPBEAR_2026.95
-          ./configure --host=aarch64-linux-musl --build=x86_64-pc-linux-gnu \
-            CC=aarch64-linux-musl-cc AR=aarch64-linux-musl-ar \
-            RANLIB=aarch64-linux-musl-ranlib STRIP=true \
-            --prefix=/data/adb/etssh \
-            --disable-zlib --disable-pam --disable-shadow --disable-lastlog \
-            --disable-utmp --disable-utmpx --disable-wtmp --disable-wtmpx \
-            --disable-loginfunc --disable-pututline --disable-pututxline \
-            --enable-static --disable-werror
-          make -j"$(nproc)" LDFLAGS='-s' PROGRAMS='dropbear dropbearkey' all
-          cp dropbear dropbearkey "$GITHUB_WORKSPACE/module/bin/"
+          cp target/android-sshd/arm64-v8a/easytier-sshd "$GITHUB_WORKSPACE/module/bin/easytier-sshd"
+          ls -l "$GITHUB_WORKSPACE/module/bin/easytier-sshd"
 
-      - name: Fetch EasyTier v2.6.4 arm64 binaries
+      - name: Verify binary and build module zip
         shell: bash
         run: |
           set -euo pipefail
-          curl -fsSL -o easytier-magisk.zip https://github.com/EasyTier/EasyTier/releases/download/v2.6.4/Easytier-Magisk-v2.6.4.zip
-          rm -rf build/easytier
-          mkdir -p build/easytier
-          unzip -q easytier-magisk.zip easytier-core easytier-cli -d build/easytier
-          cp build/easytier/easytier-core build/easytier/easytier-cli module/bin/
-
-      - name: Verify binaries and build module zip
-        shell: bash
-        run: |
-          set -euo pipefail
-          file module/bin/dropbear module/bin/dropbearkey module/bin/easytier-core module/bin/easytier-cli
+          file module/bin/easytier-sshd
           python3 build.py
 
       - name: Upload module artifact
@@ -124,5 +109,5 @@ jobs:
           else
             gh release create "$tag" "$zip" dist/SHA256SUMS \
               --title "ET-SSH ${version}" \
-              --notes "ET-SSH ${version} 构建产物：由 GitHub Actions 从源码构建。仅离线校验，尚未真机刷入验证。"
+              --notes "ET-SSH ${version} 构建产物：easytier-sshd 单进程（EasyTier + 内置 SSH），由 GitHub Actions 从源码构建。仅离线校验，尚未真机刷入验证。"
           fi

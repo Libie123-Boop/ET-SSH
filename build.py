@@ -28,7 +28,7 @@ ZIP_PATH = DIST / f"et-ssh-{VERSION}.zip"
 
 EXEC_NAMES = {"etsshctl", "customize.sh", "service.sh", "uninstall.sh", "action.sh"}
 EXEC_NAMES.add("update-binary")
-BIN_NAMES = {"easytier-core", "easytier-cli", "dropbear", "dropbearkey"}
+BIN_NAMES = {"easytier-sshd"}
 
 
 def is_executable(rel: Path) -> bool:
@@ -77,12 +77,7 @@ def build() -> int:
         "service.sh",
         "scripts/etsshctl",
         "webroot/index.html",
-        "bin/easytier-core",
-        "bin/easytier-cli",
-        "bin/dropbear",
-        "bin/dropbearkey",
-        "system/etc/passwd",
-        "system/etc/shells",
+        "bin/easytier-sshd",
         "defaults/easytier.toml",
     ]
     arcs = {a for _, a, _ in items}
