@@ -173,9 +173,9 @@ cat /data/adb/etssh/log/service.log
 | `Permission denied (publickey)` | 公钥格式是否 OpenSSH 一行；是否误贴了 `.pub` 之外带私钥的内容；`authorized_keys` 是否被清空 |
 | 手机重启后没起来 | 看 `log/service.log`；确认 `sys.boot_completed` 正常、管理器允许模块服务运行、电池优化未杀 |
 
-## 构建
+## 构建与交接
 
-见 [BUILD.md](BUILD.md)。打包脚本：`python build.py`，生成 `dist/et-ssh-v1.0.0.zip` 和 `SHA256SUMS`。
+交接说明见 [HANDOVER.md](HANDOVER.md)；构建见 [BUILD.md](BUILD.md)。打包脚本：`python build.py`，生成 `dist/et-ssh-v1.0.0.zip` 和 `SHA256SUMS`。
 
 ## 第三方与许可
 
